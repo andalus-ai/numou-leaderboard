@@ -97,7 +97,7 @@ public final class JdbcScoreOutboxStore {
                 UPDATE leaderboard_score_outbox
                    SET delivery_status = CASE WHEN attempts >= ? THEN 'DEAD' ELSE 'PENDING' END,
                        next_attempt_at = CASE WHEN attempts >= ? THEN next_attempt_at
-                           ELSE now() + (LEAST(3600, ? * power(2, LEAST(attempts - 1, 10))) * interval '1 second') END,
+                           ELSE now() + (LEAST(3600000, ? * power(2, LEAST(attempts - 1, 10))) * interval '1 millisecond') END,
                        lease_until = NULL, lease_token = NULL, last_error = ?
                  WHERE event_id = ? AND delivery_status = 'PROCESSING' AND lease_token = ?
                 """;
@@ -105,7 +105,7 @@ public final class JdbcScoreOutboxStore {
              PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.setInt(1, maxAttempts);
             statement.setInt(2, maxAttempts);
-            statement.setLong(3, Math.max(1, baseDelay.toSeconds()));
+            statement.setLong(3, Math.max(1, baseDelay.toMillis()));
             statement.setString(4, safeError);
             statement.setObject(5, eventId);
             statement.setObject(6, leaseToken);

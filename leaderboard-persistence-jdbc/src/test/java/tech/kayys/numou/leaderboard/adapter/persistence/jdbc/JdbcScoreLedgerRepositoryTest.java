@@ -123,7 +123,7 @@ class JdbcScoreLedgerRepositoryTest {
         assertThat(message.payload()).contains("leaderboard.score-entry-appended");
         assertThat(outbox.markPublished(message.eventId(), UUID.randomUUID())).isFalse();
         assertThat(outbox.recordFailure(message.eventId(), message.leaseToken(),
-                "temporary broker outage", 5, Duration.ofSeconds(1))).isTrue();
+                "temporary broker outage", 5, Duration.ofMillis(1))).isTrue();
         var retried = outbox.claim(tenant, 10, Duration.ofSeconds(30));
         assertThat(retried).hasSize(1);
         assertThat(outbox.markPublished(message.eventId(), message.leaseToken())).isFalse();
