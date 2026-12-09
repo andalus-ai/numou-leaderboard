@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import tech.kayys.numou.leaderboard.domain.LeaderboardScope;
 
 /**
  * PostgreSQL outbox claim/ack adapter. Claims use SKIP LOCKED and lease tokens;
@@ -22,7 +23,8 @@ public final class JdbcScoreOutboxStore {
         this.dataSource = Objects.requireNonNull(dataSource, "dataSource");
     }
 
-    public List<ScoreOutboxMessage> claim(int limit, Duration lease) {
+    public List<ScoreOutboxMessage> claim(LeaderboardScope scope, int limit, Duration lease) {
+        Objects.requireNonNull(scope, "scope");
         if (limit < 1 || limit > 500) throw new IllegalArgumentException("limit must be between 1 and 500");
         Objects.requireNonNull(lease, "lease");
         if (lease.isZero() || lease.isNegative()) throw new IllegalArgumentException("lease must be positive");
@@ -31,7 +33,7 @@ public final class JdbcScoreOutboxStore {
                 WITH candidates AS (
                     SELECT event_id
                     FROM leaderboard_score_outbox
-                    WHERE next_attempt_at <= now()
+                    WHERE tenant_id = ? AND next_attempt_at <= now()
                       AND (delivery_status = 'PENDING'
                            OR (delivery_status = 'PROCESSING' AND lease_until < now()))
                     ORDER BY created_at, event_id
@@ -50,9 +52,10 @@ public final class JdbcScoreOutboxStore {
         try (Connection connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
             try (PreparedStatement statement = connection.prepareStatement(sql)) {
-                statement.setInt(1, limit);
-                statement.setLong(2, lease.toMillis());
-                statement.setObject(3, token);
+                statement.setString(1, scope.tenantId());
+                statement.setInt(2, limit);
+                statement.setLong(3, lease.toMillis());
+                statement.setObject(4, token);
                 List<ScoreOutboxMessage> claimed = new ArrayList<>();
                 try (ResultSet rs = statement.executeQuery()) {
                     while (rs.next()) claimed.add(new ScoreOutboxMessage(

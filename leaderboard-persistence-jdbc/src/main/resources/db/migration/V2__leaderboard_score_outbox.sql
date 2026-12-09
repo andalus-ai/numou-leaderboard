@@ -15,6 +15,9 @@ CREATE TABLE leaderboard_score_outbox (
     occurred_at TIMESTAMPTZ NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     published_at TIMESTAMPTZ NULL,
+    CONSTRAINT fk_leaderboard_score_outbox_entry
+        FOREIGN KEY (tenant_id, leaderboard_id, score_entry_id)
+        REFERENCES leaderboard_score_entry (tenant_id, leaderboard_id, entry_id),
     CONSTRAINT uq_leaderboard_score_outbox_entry_event
         UNIQUE (tenant_id, leaderboard_id, score_entry_id, event_type),
     CONSTRAINT ck_leaderboard_score_outbox_status

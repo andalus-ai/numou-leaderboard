@@ -117,18 +117,18 @@ class JdbcScoreLedgerRepositoryTest {
     void claimsAndFencesDeliveryAndMovesFailuresBackToPending() {
         ScoreEntry entry = contribution("claim-event", "3", NOW);
         repository.append(entry);
-        var claimed = outbox.claim(10, Duration.ofSeconds(30));
+        var claimed = outbox.claim(tenant, 10, Duration.ofSeconds(30));
         assertThat(claimed).hasSize(1);
         var message = claimed.getFirst();
         assertThat(message.payload()).contains("leaderboard.score-entry-appended");
         assertThat(outbox.markPublished(message.eventId(), UUID.randomUUID())).isFalse();
         assertThat(outbox.recordFailure(message.eventId(), message.leaseToken(),
                 "temporary broker outage", 5, Duration.ofSeconds(1))).isTrue();
-        var retried = outbox.claim(10, Duration.ofSeconds(30));
+        var retried = outbox.claim(tenant, 10, Duration.ofSeconds(30));
         assertThat(retried).hasSize(1);
         assertThat(outbox.markPublished(message.eventId(), message.leaseToken())).isFalse();
         assertThat(outbox.markPublished(retried.getFirst().eventId(), retried.getFirst().leaseToken())).isTrue();
-        assertThat(outbox.claim(10, Duration.ofSeconds(30))).isEmpty();
+        assertThat(outbox.claim(tenant, 10, Duration.ofSeconds(30))).isEmpty();
     }
 
     @Test
