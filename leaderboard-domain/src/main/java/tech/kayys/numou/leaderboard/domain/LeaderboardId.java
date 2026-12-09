@@ -1,0 +1,8 @@
+package tech.kayys.numou.leaderboard.domain;
+import java.util.Objects;
+import java.util.UUID;
+/** Stable identity of a leaderboard. */
+public record LeaderboardId(UUID value) {
+ public LeaderboardId { Objects.requireNonNull(value,"value"); }
+ public static LeaderboardId newId(){ return new LeaderboardId(UUID.randomUUID()); }
+}

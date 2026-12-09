@@ -1,0 +1,4 @@
+package tech.kayys.numou.leaderboard.domain;
+import java.util.Objects;
+import java.util.UUID;
+public record ScoreEntryId(UUID value) { public ScoreEntryId{Objects.requireNonNull(value);} public static ScoreEntryId newId(){return new ScoreEntryId(UUID.randomUUID());} }
