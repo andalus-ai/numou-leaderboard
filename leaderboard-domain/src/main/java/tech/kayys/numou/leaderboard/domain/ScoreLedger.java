@@ -1,96 +1,20 @@
 package tech.kayys.numou.leaderboard.domain;
-
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-
-/**
- * In-memory domain aggregate expressing append-only ledger invariants.
- * Durable concurrency/idempotency is enforced by the application persistence
- * adapter using tenant-scoped database uniqueness constraints.
- */
-public final class ScoreLedger {
-    public enum AppendStatus { APPENDED, DUPLICATE }
-
-    public record AppendResult(AppendStatus status, ScoreEntry entry) {
-        public AppendResult {
-            Objects.requireNonNull(status, "status");
-            Objects.requireNonNull(entry, "entry");
-        }
-    }
-
-    private final LeaderboardId leaderboardId;
-    private final LeaderboardScope scope;
-    private final String participantType;
-    private final Map<ScoreEntryId, ScoreEntry> entries = new LinkedHashMap<>();
-    private final Map<IdempotencyKey, ScoreEntry> byKey = new LinkedHashMap<>();
-    private final Map<ScoreEntryId, ScoreEntry> reversals = new LinkedHashMap<>();
-
-    public ScoreLedger(LeaderboardId leaderboardId, LeaderboardScope scope, String participantType) {
-        this.leaderboardId = Objects.requireNonNull(leaderboardId, "leaderboardId");
-        this.scope = Objects.requireNonNull(scope, "scope");
-        Objects.requireNonNull(participantType, "participantType");
-        this.participantType = participantType.trim();
-        if (this.participantType.isEmpty()) throw new IllegalArgumentException("participantType must not be blank");
-    }
-
-    public AppendResult append(ScoreEntry candidate) {
-        Objects.requireNonNull(candidate, "candidate");
-        ScoreEntry existing = byKey.get(candidate.idempotencyKey());
-        if (existing != null) {
-            if (existing.sameIdempotentPayload(candidate)) return new AppendResult(AppendStatus.DUPLICATE, existing);
-            throw new IllegalStateException("idempotency key was already used for a different score entry");
-        }
-        validateScopeAndParticipant(candidate);
-        if (entries.containsKey(candidate.id())) {
-            throw new IllegalStateException("score entry id already exists");
-        }
-        if (candidate.kind() == ScoreEntryKind.REVERSAL) {
-            ScoreEntry original = entries.get(candidate.reversesEntryId());
-            if (original == null) throw new IllegalArgumentException("reversed score entry does not exist in this ledger");
-            if (original.kind() == ScoreEntryKind.REVERSAL) throw new IllegalArgumentException("cannot reverse a reversal");
-            if (reversals.containsKey(original.id())) throw new IllegalStateException("score entry has already been reversed");
-            if (!original.participant().equals(candidate.participant())
-                    || !original.value().negate().equals(candidate.value())) {
-                throw new IllegalArgumentException("reversal must negate the original entry for the same participant");
-            }
-        }
-        entries.put(candidate.id(), candidate);
-        byKey.put(candidate.idempotencyKey(), candidate);
-        if (candidate.kind() == ScoreEntryKind.REVERSAL) {
-            reversals.put(candidate.reversesEntryId(), candidate);
-        }
-        return new AppendResult(AppendStatus.APPENDED, candidate);
-    }
-
-    private void validateScopeAndParticipant(ScoreEntry entry) {
-        if (!leaderboardId.equals(entry.leaderboardId())) throw new IllegalArgumentException("entry belongs to another leaderboard");
-        if (!scope.equals(entry.scope())) throw new IllegalArgumentException("entry belongs to another tenant scope");
-        if (!participantType.equals(entry.participant().subjectType())) {
-            throw new IllegalArgumentException("participant type does not match leaderboard subject type");
-        }
-    }
-
-    public ScoreValue totalFor(ParticipantRef participant) {
-        Objects.requireNonNull(participant, "participant");
-        if (!participantType.equals(participant.subjectType())) {
-            throw new IllegalArgumentException("participant type does not match leaderboard subject type");
-        }
-        ScoreValue total = ScoreValue.of(0);
-        for (ScoreEntry entry : entries.values()) {
-            if (entry.participant().equals(participant)) total = total.plus(entry.value());
-        }
-        return total;
-    }
-
-    public List<ScoreEntry> entries() {
-        return Collections.unmodifiableList(new ArrayList<>(entries.values()));
-    }
-
-    public int size() { return entries.size(); }
-    public LeaderboardId leaderboardId() { return leaderboardId; }
-    public LeaderboardScope scope() { return scope; }
+import java.util.*;
+/** In-memory reference model only; durable idempotency belongs in the JDBC transaction. */
+public final class ScoreLedger{
+ public enum AppendStatus{APPENDED,DUPLICATE}
+ public record AppendResult(AppendStatus status,ScoreEntry entry){public AppendResult{Objects.requireNonNull(status);Objects.requireNonNull(entry);}}
+ private final LeaderboardId board;private final LeaderboardScope scope;private final String participantType;
+ private final Map<ScoreEntryId,ScoreEntry> entries=new LinkedHashMap<>();private final Map<IdempotencyKey,ScoreEntry> byKey=new LinkedHashMap<>();private final Map<ScoreEntryId,ScoreEntry> reversals=new LinkedHashMap<>();
+ public ScoreLedger(LeaderboardId board,LeaderboardScope scope,String participantType){this.board=Objects.requireNonNull(board);this.scope=Objects.requireNonNull(scope);Objects.requireNonNull(participantType);this.participantType=participantType.trim();if(this.participantType.isEmpty())throw new IllegalArgumentException("participantType blank");}
+ public AppendResult append(ScoreEntry candidate){
+  Objects.requireNonNull(candidate);ScoreEntry old=byKey.get(candidate.idempotencyKey());if(old!=null){if(old.sameIdempotentPayload(candidate))return new AppendResult(AppendStatus.DUPLICATE,old);throw new IllegalStateException("idempotency key reused for a different payload");}
+  if(!board.equals(candidate.leaderboardId())||!scope.equals(candidate.scope()))throw new IllegalArgumentException("tenant/leaderboard mismatch");
+  if(!participantType.equals(candidate.participant().subjectType()))throw new IllegalArgumentException("participant type mismatch");
+  if(entries.containsKey(candidate.id()))throw new IllegalStateException("duplicate score entry ID");
+  ScoreEntry original=null;if(candidate.kind()==ScoreEntryKind.REVERSAL){original=entries.get(candidate.reversesEntryId());if(original==null)throw new IllegalArgumentException("reversal target missing");if(original.kind()==ScoreEntryKind.REVERSAL||reversals.containsKey(original.id()))throw new IllegalStateException("target already reversed or is a reversal");if(!original.participant().equals(candidate.participant())||original.value().negate().compareTo(candidate.value())!=0)throw new IllegalArgumentException("reversal must negate original for same participant");}
+  entries.put(candidate.id(),candidate);byKey.put(candidate.idempotencyKey(),candidate);if(original!=null)reversals.put(original.id(),candidate);return new AppendResult(AppendStatus.APPENDED,candidate);
+ }
+ public ScoreValue totalFor(ParticipantRef p){Objects.requireNonNull(p);if(!participantType.equals(p.subjectType()))throw new IllegalArgumentException("participant type mismatch");ScoreValue total=ScoreValue.of(0);for(ScoreEntry e:entries.values())if(e.participant().equals(p))total=total.plus(e.value());return total;}
+ public List<ScoreEntry> entries(){return List.copyOf(entries.values());}public int size(){return entries.size();}
 }
