@@ -1,99 +1,18 @@
 package tech.kayys.numou.leaderboard.domain;
-
 import java.time.Instant;
 import java.util.Objects;
-
-/** Immutable score-ledger fact. Corrections append new entries; existing entries never change. */
-public record ScoreEntry(
-        ScoreEntryId id,
-        LeaderboardId leaderboardId,
-        LeaderboardScope scope,
-        ParticipantRef participant,
-        ScoreEntryKind kind,
-        ScoreValue value,
-        SourceReference source,
-        IdempotencyKey idempotencyKey,
-        ScoreEntryId reversesEntryId,
-        String reason,
-        Instant effectiveAt,
-        Instant recordedAt) {
-
-    public ScoreEntry {
-        Objects.requireNonNull(id, "id");
-        Objects.requireNonNull(leaderboardId, "leaderboardId");
-        Objects.requireNonNull(scope, "scope");
-        Objects.requireNonNull(participant, "participant");
-        Objects.requireNonNull(kind, "kind");
-        Objects.requireNonNull(value, "value");
-        Objects.requireNonNull(source, "source");
-        Objects.requireNonNull(idempotencyKey, "idempotencyKey");
-        Objects.requireNonNull(effectiveAt, "effectiveAt");
-        Objects.requireNonNull(recordedAt, "recordedAt");
-        if (value.amount().signum() == 0) throw new IllegalArgumentException("score entry value must not be zero");
-        if (kind == ScoreEntryKind.REVERSAL && reversesEntryId == null) {
-            throw new IllegalArgumentException("reversal must reference the entry it reverses");
-        }
-        if (kind != ScoreEntryKind.REVERSAL && reversesEntryId != null) {
-            throw new IllegalArgumentException("only reversal entries may reference a reversed entry");
-        }
-        if (kind == ScoreEntryKind.ADJUSTMENT) {
-            reason = requireText(reason, "reason");
-        } else if (reason != null) {
-            reason = reason.trim().isEmpty() ? null : reason.trim();
-            if (reason != null && reason.length() > 500) {
-                throw new IllegalArgumentException("reason must not exceed 500 characters");
-            }
-        }
-    }
-
-    public static ScoreEntry contribution(ScoreEntryId id, LeaderboardId leaderboardId,
-            LeaderboardScope scope, ParticipantRef participant, ScoreValue value,
-            SourceReference source, IdempotencyKey key, Instant effectiveAt, Instant recordedAt) {
-        return new ScoreEntry(id, leaderboardId, scope, participant, ScoreEntryKind.CONTRIBUTION,
-                value, source, key, null, null, effectiveAt, recordedAt);
-    }
-
-    public static ScoreEntry adjustment(ScoreEntryId id, LeaderboardId leaderboardId,
-            LeaderboardScope scope, ParticipantRef participant, ScoreValue value,
-            SourceReference source, IdempotencyKey key, String reason,
-            Instant effectiveAt, Instant recordedAt) {
-        return new ScoreEntry(id, leaderboardId, scope, participant, ScoreEntryKind.ADJUSTMENT,
-                value, source, key, null, reason, effectiveAt, recordedAt);
-    }
-
-    public static ScoreEntry reversal(ScoreEntryId id, ScoreEntry original,
-            SourceReference source, IdempotencyKey key, Instant effectiveAt, Instant recordedAt) {
-        Objects.requireNonNull(original, "original");
-        if (original.kind() == ScoreEntryKind.REVERSAL) {
-            throw new IllegalArgumentException("a reversal cannot itself be reversed");
-        }
-        return new ScoreEntry(id, original.leaderboardId(), original.scope(), original.participant(),
-                ScoreEntryKind.REVERSAL, original.value().negate(), source, key,
-                original.id(), "Reversal of " + original.id().value(), effectiveAt, recordedAt);
-    }
-
-    /**
-     * Compares the immutable business request, excluding generated entry identity
-     * and ingestion timestamp so a retried delivery remains idempotent.
-     */
-    public boolean sameIdempotentPayload(ScoreEntry other) {
-        return other != null
-                && leaderboardId.equals(other.leaderboardId)
-                && scope.equals(other.scope)
-                && participant.equals(other.participant)
-                && kind == other.kind
-                && value.equals(other.value)
-                && source.equals(other.source)
-                && idempotencyKey.equals(other.idempotencyKey)
-                && Objects.equals(reversesEntryId, other.reversesEntryId)
-                && Objects.equals(reason, other.reason)
-                && effectiveAt.equals(other.effectiveAt);
-    }
-
-    private static String requireText(String value, String field) {
-        Objects.requireNonNull(value, field);
-        String normalized = value.trim();
-        if (normalized.isEmpty() || normalized.length() > 500) throw new IllegalArgumentException(field + " must contain 1..500 characters");
-        return normalized;
-    }
+/** Immutable score movement; corrections append compensating entries. */
+public record ScoreEntry(ScoreEntryId id,LeaderboardId leaderboardId,LeaderboardScope scope,ParticipantRef participant,ScoreEntryKind kind,ScoreValue value,SourceReference source,IdempotencyKey idempotencyKey,ScoreEntryId reversesEntryId,String reason,Instant effectiveAt,Instant recordedAt){
+ public ScoreEntry{
+  Objects.requireNonNull(id);Objects.requireNonNull(leaderboardId);Objects.requireNonNull(scope);Objects.requireNonNull(participant);Objects.requireNonNull(kind);Objects.requireNonNull(value);Objects.requireNonNull(source);Objects.requireNonNull(idempotencyKey);Objects.requireNonNull(effectiveAt);Objects.requireNonNull(recordedAt);
+  if(value.amount().signum()==0)throw new IllegalArgumentException("score entry value must not be zero");
+  if(kind==ScoreEntryKind.REVERSAL&&reversesEntryId==null)throw new IllegalArgumentException("reversal must reference target");
+  if(kind!=ScoreEntryKind.REVERSAL&&reversesEntryId!=null)throw new IllegalArgumentException("only reversals have a target");
+  if(kind==ScoreEntryKind.ADJUSTMENT)reason=text(reason);else if(reason!=null){reason=reason.trim();if(reason.isEmpty())reason=null;if(reason!=null&&reason.length()>500)throw new IllegalArgumentException("reason exceeds 500 chars");}
+ }
+ public static ScoreEntry contribution(ScoreEntryId id,LeaderboardId board,LeaderboardScope scope,ParticipantRef p,ScoreValue v,SourceReference src,IdempotencyKey key,Instant effective,Instant recorded){return new ScoreEntry(id,board,scope,p,ScoreEntryKind.CONTRIBUTION,v,src,key,null,null,effective,recorded);}
+ public static ScoreEntry adjustment(ScoreEntryId id,LeaderboardId board,LeaderboardScope scope,ParticipantRef p,ScoreValue v,SourceReference src,IdempotencyKey key,String reason,Instant effective,Instant recorded){return new ScoreEntry(id,board,scope,p,ScoreEntryKind.ADJUSTMENT,v,src,key,null,reason,effective,recorded);}
+ public static ScoreEntry reversal(ScoreEntryId id,ScoreEntry original,SourceReference src,IdempotencyKey key,Instant effective,Instant recorded){Objects.requireNonNull(original);if(original.kind()==ScoreEntryKind.REVERSAL)throw new IllegalArgumentException("cannot reverse a reversal");return new ScoreEntry(id,original.leaderboardId(),original.scope(),original.participant(),ScoreEntryKind.REVERSAL,original.value().negate(),src,key,original.id(),"Reversal of "+original.id().value(),effective,recorded);}
+ public boolean sameIdempotentPayload(ScoreEntry o){return o!=null&&leaderboardId.equals(o.leaderboardId)&&scope.equals(o.scope)&&participant.equals(o.participant)&&kind==o.kind&&value.compareTo(o.value)==0&&source.equals(o.source)&&idempotencyKey.equals(o.idempotencyKey)&&Objects.equals(reversesEntryId,o.reversesEntryId)&&Objects.equals(reason,o.reason)&&effectiveAt.equals(o.effectiveAt);}
+ private static String text(String v){Objects.requireNonNull(v,"reason");String n=v.trim();if(n.isEmpty()||n.length()>500)throw new IllegalArgumentException("reason must contain 1..500 characters");return n;}
 }

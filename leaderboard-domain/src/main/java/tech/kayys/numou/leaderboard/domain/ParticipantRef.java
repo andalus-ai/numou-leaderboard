@@ -1,23 +1,7 @@
 package tech.kayys.numou.leaderboard.domain;
-
 import java.util.Objects;
-
-/**
- * Opaque reference to a participant owned by another capability.
- * This type deliberately does not model people, employees, drivers or teams.
- */
-public record ParticipantRef(String subjectType, String subjectId) {
-    public ParticipantRef {
-        subjectType = requireText(subjectType, "subjectType");
-        subjectId = requireText(subjectId, "subjectId");
-    }
-
-    private static String requireText(String value, String field) {
-        Objects.requireNonNull(value, field);
-        String normalized = value.trim();
-        if (normalized.isEmpty() || normalized.length() > (field.equals("subjectType") ? 120 : 200)) {
-            throw new IllegalArgumentException(field + " must not be blank");
-        }
-        return normalized;
-    }
+/** Opaque reference; canonical identity is owned by another capability. */
+public record ParticipantRef(String subjectType,String subjectId) {
+ public ParticipantRef{subjectType=text(subjectType,"subjectType",120);subjectId=text(subjectId,"subjectId",200);}
+ private static String text(String v,String f,int max){Objects.requireNonNull(v,f);String n=v.trim();if(n.isEmpty()||n.length()>max)throw new IllegalArgumentException(f+" must contain 1.."+max+" characters");return n;}
 }
