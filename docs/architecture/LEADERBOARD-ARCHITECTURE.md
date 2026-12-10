@@ -9,13 +9,17 @@ Leaderboard owns board definitions/lifecycle, participant references within a bo
 - Every operation is tenant-scoped; no implicit global tenant.
 - Participant and source references are opaque.
 - Score entries are append-only; corrections append compensating movements.
-- A reversal targets an existing non-reversal entry in the same tenant/board/participant, exactly negates its value and can occur once.
+- A reversal targets an existing non-reversal entry in the same tenant/board/participant, exactly negates its value and can occur once. The database partial unique index is the final concurrency boundary.
 - Idempotency scope is tenant + leaderboard + key. Semantic retry ignores generated ID and recorded timestamp; payload mismatch is a conflict.
 - ScoreValue is exact decimal NUMERIC(18,6).
 - Domain code is infrastructure- and consumer-neutral.
 
 ## Persistence and transaction boundary
-The JDBC adapter is responsible for durable idempotency and append-only storage. The M3 outbox requirement remains open: a score entry and its versioned outbox event must commit atomically; duplicate deliveries must not create duplicate events. Database commit does not imply successful publication.
+A newly accepted score entry and its versioned outbox event commit atomically. Duplicate idempotent submissions do not create another event. Database commit does not imply successful publication.
+
+The application relay depends on ScoreOutboxPort and ScoreEventPublisher, not a broker SDK or JDBC adapter. The JDBC implementation leases work with PostgreSQL FOR UPDATE SKIP LOCKED, uses lease tokens to fence stale acknowledgements, retries with bounded exponential backoff, and moves exhausted events to DEAD. Publication is at-least-once: if a broker accepts an event and the process crashes before acknowledgement, the event can be delivered again. Consumers must deduplicate using the stable event ID.
+
+Dead-letter inspection and replay require explicit tenant scope. Replay resets the delivery attempt counter and schedules immediate delivery; it does not mutate the immutable score ledger. Replay should be restricted by the hosting application's authorization policy and audited by its operational boundary.
 
 ## Deployment and compatibility
 The domain artifact is framework-neutral and may be composed into a standalone service, modular monolith or distributed system. Published Maven artifacts and versioned event schemas—not source-tree imports—form the cross-repository contract.
