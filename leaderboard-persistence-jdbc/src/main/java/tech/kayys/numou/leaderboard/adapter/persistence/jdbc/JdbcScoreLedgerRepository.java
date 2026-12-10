@@ -47,6 +47,7 @@ public final class JdbcScoreLedgerRepository implements ScoreLedgerRepository {
                     inserted = statement.executeUpdate();
                 }
                 if (inserted == 1) {
+                    insertOutboxEvent(connection, entry);
                     connection.commit();
                     return new ScoreLedger.AppendResult(ScoreLedger.AppendStatus.APPENDED, entry);
                 }
@@ -65,6 +66,55 @@ public final class JdbcScoreLedgerRepository implements ScoreLedgerRepository {
             }
         } catch (SQLException failure) {
             throw new ScoreLedgerPersistenceException("Unable to acquire score-ledger connection", failure);
+        }
+    }
+
+    private void insertOutboxEvent(Connection connection, ScoreEntry entry) throws SQLException {
+        String sql = """
+                INSERT INTO leaderboard_score_outbox (
+                    event_id, tenant_id, leaderboard_id, score_entry_id, event_type,
+                    schema_version, payload, occurred_at
+                ) VALUES (?, ?, ?, ?, 'leaderboard.score-entry-appended', 1,
+                    jsonb_build_object(
+                        'eventId', ?::text,
+                        'eventType', 'leaderboard.score-entry-appended',
+                        'schemaVersion', 1,
+                        'tenantId', ?,
+                        'leaderboardId', ?::text,
+                        'scoreEntryId', ?::text,
+                        'participantType', ?,
+                        'participantId', ?,
+                        'entryKind', ?,
+                        'scoreValue', ?::text,
+                        'sourceType', ?,
+                        'sourceId', ?,
+                        'idempotencyKey', ?,
+                        'reversesEntryId', ?,
+                        'effectiveAt', ?::text,
+                        'recordedAt', ?::text
+                    ), ?)
+                """;
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setObject(1, entry.id().value());
+            statement.setString(2, entry.scope().tenantId());
+            statement.setObject(3, entry.leaderboardId().value());
+            statement.setObject(4, entry.id().value());
+            statement.setObject(5, entry.id().value());
+            statement.setString(6, entry.scope().tenantId());
+            statement.setObject(7, entry.leaderboardId().value());
+            statement.setObject(8, entry.id().value());
+            statement.setString(9, entry.participant().subjectType());
+            statement.setString(10, entry.participant().subjectId());
+            statement.setString(11, entry.kind().name());
+            statement.setString(12, entry.value().amount().toPlainString());
+            statement.setString(13, entry.source().sourceType());
+            statement.setString(14, entry.source().sourceId());
+            statement.setString(15, entry.idempotencyKey().value());
+            statement.setString(16, entry.reversesEntryId() == null ? null : entry.reversesEntryId().value().toString());
+            statement.setString(17, entry.effectiveAt().toString());
+            statement.setString(18, entry.recordedAt().toString());
+            statement.setTimestamp(19, Timestamp.from(entry.recordedAt()));
+            statement.executeUpdate();
         }
     }
 
@@ -185,9 +235,7 @@ public final class JdbcScoreLedgerRepository implements ScoreLedgerRepository {
     }
 
     private static void rollback(Connection connection, Throwable failure) {
-        try {
-            connection.rollback();
-        } catch (SQLException rollbackFailure) {
+        try { connection.rollback(); } catch (SQLException rollbackFailure) {
             failure.addSuppressed(rollbackFailure);
         }
     }
