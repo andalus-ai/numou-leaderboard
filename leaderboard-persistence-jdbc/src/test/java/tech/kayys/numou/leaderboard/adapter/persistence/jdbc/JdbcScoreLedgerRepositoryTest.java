@@ -16,6 +16,10 @@ import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.*;
 
@@ -129,6 +133,64 @@ class JdbcScoreLedgerRepositoryTest {
         assertThat(outbox.markPublished(message.eventId(), message.leaseToken())).isFalse();
         assertThat(outbox.markPublished(retried.getFirst().eventId(), retried.getFirst().leaseToken())).isTrue();
         assertThat(outbox.claim(tenant, 10, Duration.ofSeconds(30))).isEmpty();
+    }
+
+
+    @Test
+    void deadLettersAreTenantScopedAndCanBeExplicitlyReplayed() {
+        repository.append(contribution("dead-letter", "2", NOW));
+        var claim = outbox.claim(tenant, 1, Duration.ofSeconds(30)).getFirst();
+        assertThat(outbox.recordFailure(claim.eventId(), claim.leaseToken(),
+                "permanent failure", 1, Duration.ofMillis(1))).isTrue();
+        assertThat(outbox.deadLetters(tenant, 10)).hasSize(1);
+        assertThat(outbox.deadLetters(new LeaderboardScope("tenant-b"), 10)).isEmpty();
+        assertThat(outbox.replayDeadLetter(new LeaderboardScope("tenant-b"), claim.eventId())).isFalse();
+        assertThat(outbox.replayDeadLetter(tenant, claim.eventId())).isTrue();
+        assertThat(outbox.deadLetters(tenant, 10)).isEmpty();
+        assertThat(outbox.claim(tenant, 1, Duration.ofSeconds(30))).hasSize(1);
+    }
+
+    @Test
+    void concurrentCompetingReversalsCanOnlyAppendOneCompensation() throws Exception {
+        ScoreEntry original = contribution("original-for-reversal", "9", NOW);
+        repository.append(original);
+        ScoreEntry first = ScoreEntry.reversal(ScoreEntryId.newId(), original,
+                new SourceReference("admin.correction", "case-1"),
+                new IdempotencyKey("reversal-attempt-1"), NOW, NOW.plusSeconds(1));
+        ScoreEntry second = ScoreEntry.reversal(ScoreEntryId.newId(), original,
+                new SourceReference("admin.correction", "case-2"),
+                new IdempotencyKey("reversal-attempt-2"), NOW, NOW.plusSeconds(1));
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            Future<Boolean> a = executor.submit(() -> appendAfterBarrier(first, ready, start));
+            Future<Boolean> b = executor.submit(() -> appendAfterBarrier(second, ready, start));
+            ready.await();
+            start.countDown();
+            int successes = (a.get() ? 1 : 0) + (b.get() ? 1 : 0);
+            assertThat(successes).isEqualTo(1);
+        }
+        assertThat(repository.totalFor(tenant, board, participant)).isEqualTo(ScoreValue.of(0));
+        assertThat(countReversals()).isEqualTo(1);
+    }
+
+    private boolean appendAfterBarrier(ScoreEntry entry, CountDownLatch ready, CountDownLatch start) throws Exception {
+        ready.countDown();
+        start.await();
+        try {
+            return repository.append(entry).status() == ScoreLedger.AppendStatus.APPENDED;
+        } catch (ScoreLedgerPersistenceException expectedUniqueConflict) {
+            return false;
+        }
+    }
+
+    private int countReversals() throws Exception {
+        try (Connection connection = source.getConnection();
+             Statement statement = connection.createStatement();
+             var rs = statement.executeQuery("SELECT count(*) FROM leaderboard_score_entry WHERE entry_kind = 'REVERSAL'")) {
+            rs.next();
+            return rs.getInt(1);
+        }
     }
 
     @Test
