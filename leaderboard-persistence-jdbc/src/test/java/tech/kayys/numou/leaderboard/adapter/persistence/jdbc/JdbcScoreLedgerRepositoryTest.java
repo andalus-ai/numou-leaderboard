@@ -6,6 +6,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import tech.kayys.numou.leaderboard.domain.*;
+import tech.kayys.numou.leaderboard.application.port.out.RankingSnapshot;
 
 import org.postgresql.ds.PGSimpleDataSource;
 import javax.sql.DataSource;
