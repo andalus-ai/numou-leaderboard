@@ -53,6 +53,7 @@ class JdbcScoreLedgerRepositoryTest {
     private void resetSchema(DataSource source) throws Exception {
         String v1 = migration("/db/migration/V1__leaderboard_score_ledger.sql");
         String v2 = migration("/db/migration/V2__leaderboard_score_outbox.sql");
+        String v3 = migration("/db/migration/V3__leaderboard_ranking_snapshots.sql");
         try (Connection connection = source.getConnection(); Statement statement = connection.createStatement()) {
             statement.execute("DROP TABLE IF EXISTS leaderboard_score_outbox CASCADE");
             statement.execute("DROP TABLE IF EXISTS leaderboard_score_entry CASCADE");
@@ -60,6 +61,7 @@ class JdbcScoreLedgerRepositoryTest {
             statement.execute("DROP FUNCTION IF EXISTS leaderboard_score_reject_mutation() CASCADE");
             statement.execute(v1);
             statement.execute(v2);
+            statement.execute(v3);
         }
     }
 
@@ -214,6 +216,57 @@ class JdbcScoreLedgerRepositoryTest {
                 .isEqualTo(ScoreValue.of(0));
         assertThat(repository.findByIdempotencyKey(new LeaderboardScope("tenant-b"), board,
                 new IdempotencyKey("tenant-key"))).isEmpty();
+    }
+
+
+    @Test
+    void rebuildsVersionedSnapshotsAndPreservesHistoricalResults() {
+        ParticipantRef alice = new ParticipantRef("driver", "alice");
+        ParticipantRef bob = new ParticipantRef("driver", "bob");
+        repository.append(ScoreEntry.contribution(ScoreEntryId.newId(), board, tenant, alice,
+                ScoreValue.of("10"), new SourceReference("mobility.trip", "alice-1"),
+                new IdempotencyKey("snapshot-alice-1"), NOW, NOW));
+        repository.append(ScoreEntry.contribution(ScoreEntryId.newId(), board, tenant, bob,
+                ScoreValue.of("10"), new SourceReference("mobility.trip", "bob-1"),
+                new IdempotencyKey("snapshot-bob-1"), NOW, NOW));
+
+        JdbcRankingSnapshotRepository snapshots = new JdbcRankingSnapshotRepository(source);
+        var first = snapshots.rebuild(tenant, board, RankingDirection.DESCENDING, TiePolicy.COMPETITION);
+        assertThat(first.version()).isEqualTo(1);
+        assertThat(first.participants()).extracting(RankingEngine.RankedParticipant::rank)
+                .containsExactly(1L, 1L);
+
+        repository.append(ScoreEntry.contribution(ScoreEntryId.newId(), board, tenant, alice,
+                ScoreValue.of("5"), new SourceReference("mobility.trip", "alice-2"),
+                new IdempotencyKey("snapshot-alice-2"), NOW, NOW));
+        var second = snapshots.rebuild(tenant, board, RankingDirection.DESCENDING, TiePolicy.DENSE);
+        assertThat(second.version()).isEqualTo(2);
+        assertThat(second.participants()).extracting(RankingEngine.RankedParticipant::score)
+                .containsExactly(ScoreValue.of("15"), ScoreValue.of("10"));
+
+        assertThat(snapshots.findVersion(tenant, board, 1)).contains(first);
+        assertThat(snapshots.findLatest(tenant, board)).contains(second);
+        assertThat(snapshots.findVersion(new LeaderboardScope("tenant-b"), board, 1)).isEmpty();
+    }
+
+    @Test
+    void snapshotVersionSequenceIsIsolatedByTenantAndLeaderboard() {
+        JdbcRankingSnapshotRepository snapshots = new JdbcRankingSnapshotRepository(source);
+        assertThat(snapshots.rebuild(tenant, board, RankingDirection.DESCENDING, TiePolicy.DENSE).version())
+                .isEqualTo(1);
+        assertThat(snapshots.rebuild(new LeaderboardScope("tenant-b"), board,
+                RankingDirection.DESCENDING, TiePolicy.DENSE).version()).isEqualTo(1);
+        assertThat(snapshots.rebuild(tenant, LeaderboardId.newId(),
+                RankingDirection.DESCENDING, TiePolicy.DENSE).version()).isEqualTo(1);
+        assertThat(snapshots.findLatest(tenant, board)).isPresent();
+    }
+
+    @Test
+    void emptyLedgerProducesAValidEmptySnapshot() {
+        JdbcRankingSnapshotRepository snapshots = new JdbcRankingSnapshotRepository(source);
+        var snapshot = snapshots.rebuild(tenant, board, RankingDirection.ASCENDING, TiePolicy.ORDINAL);
+        assertThat(snapshot.participants()).isEmpty();
+        assertThat(snapshots.findLatest(tenant, board)).contains(snapshot);
     }
 
     private int count(String table) throws Exception {
