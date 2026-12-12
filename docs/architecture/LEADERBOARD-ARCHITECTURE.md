@@ -24,7 +24,9 @@ Dead-letter inspection and replay require explicit tenant scope. Replay resets t
 ## Ranking semantics (M4)
 Ranking is a pure projection over already-authorized score totals. The caller loads one tenant + leaderboard scope and aggregates exactly one total per participant. The engine orders by configured score direction, then by opaque participant reference (subjectType, subjectId) for deterministic output. Competition, dense and ordinal tie policies are explicit. Results carry both policy rank and unique display position. The engine rejects duplicate participants and returns an immutable list.
 
-A deterministic calculation does not itself guarantee a consistent database read. Persistence adapters must load totals from a consistent transaction/snapshot. Persisted ranking snapshots, versioning and incremental/full-rebuild reconciliation are separate follow-up work.
+Versioned snapshots are immutable projections keyed by tenant + leaderboard + monotonically allocated version. A PostgreSQL counter-row upsert serializes version allocation per scope. The adapter then reads all participant totals in one statement-level database snapshot, calculates ranking, and writes snapshot metadata and rows in the same transaction. Readers can retrieve latest or historical versions without joining back to mutable state. The ledger remains the source of truth; a failed rebuild rolls back the reserved version and all snapshot rows.
+
+The adapter uses READ COMMITTED and obtains the per-scope counter row before reading ledger totals. This ordering ensures a waiting rebuild reads after the preceding rebuild commits, while the aggregate statement itself sees a consistent point-in-time view of the append-only ledger. A later score append can make a snapshot stale; freshness and incremental/full-rebuild reconciliation are follow-up M4 work.
 
 ## Deployment and compatibility
 The domain artifact is framework-neutral and may be composed into a standalone service, modular monolith or distributed system. Published Maven artifacts and versioned event schemas—not source-tree imports—form the cross-repository contract.
