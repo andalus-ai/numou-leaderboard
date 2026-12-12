@@ -8,6 +8,7 @@ import javax.sql.DataSource;
 import java.sql.*;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -46,7 +47,7 @@ public final class JdbcRankingSnapshotRepository implements RankingSnapshotRepos
                 List<RankingEngine.Candidate> candidates = loadTotals(connection, scope, leaderboardId);
                 List<RankingEngine.RankedParticipant> ranked =
                         RankingEngine.rank(candidates, direction, tiePolicy);
-                Instant createdAt = clock.instant();
+                Instant createdAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
                 insertSnapshot(connection, scope, leaderboardId, version,
                         direction, tiePolicy, createdAt, ranked);
                 connection.commit();

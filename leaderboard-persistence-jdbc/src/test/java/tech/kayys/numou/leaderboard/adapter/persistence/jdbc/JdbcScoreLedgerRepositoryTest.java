@@ -55,6 +55,9 @@ class JdbcScoreLedgerRepositoryTest {
         String v2 = migration("/db/migration/V2__leaderboard_score_outbox.sql");
         String v3 = migration("/db/migration/V3__leaderboard_ranking_snapshots.sql");
         try (Connection connection = source.getConnection(); Statement statement = connection.createStatement()) {
+            statement.execute("DROP TABLE IF EXISTS leaderboard_ranking_snapshot_entry CASCADE");
+            statement.execute("DROP TABLE IF EXISTS leaderboard_ranking_snapshot CASCADE");
+            statement.execute("DROP TABLE IF EXISTS leaderboard_ranking_snapshot_counter CASCADE");
             statement.execute("DROP TABLE IF EXISTS leaderboard_score_outbox CASCADE");
             statement.execute("DROP TABLE IF EXISTS leaderboard_score_entry CASCADE");
             statement.execute("DROP FUNCTION IF EXISTS leaderboard_score_validate_reversal() CASCADE");
@@ -267,6 +270,22 @@ class JdbcScoreLedgerRepositoryTest {
         var snapshot = snapshots.rebuild(tenant, board, RankingDirection.ASCENDING, TiePolicy.ORDINAL);
         assertThat(snapshot.participants()).isEmpty();
         assertThat(snapshots.findLatest(tenant, board)).contains(snapshot);
+    }
+
+
+    @Test
+    void concurrentRebuildsAllocateDistinctMonotonicVersions() throws Exception {
+        JdbcRankingSnapshotRepository snapshots = new JdbcRankingSnapshotRepository(source);
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            Future<Long> first = executor.submit(() -> snapshots.rebuild(
+                    tenant, board, RankingDirection.DESCENDING, TiePolicy.DENSE).version());
+            Future<Long> second = executor.submit(() -> snapshots.rebuild(
+                    tenant, board, RankingDirection.DESCENDING, TiePolicy.DENSE).version());
+            assertThat(java.util.List.of(first.get(), second.get()))
+                    .containsExactlyInAnyOrder(1L, 2L);
+        }
+        assertThat(snapshots.findLatest(tenant, board)).get()
+                .extracting(RankingSnapshot::version).isEqualTo(2L);
     }
 
     private int count(String table) throws Exception {
