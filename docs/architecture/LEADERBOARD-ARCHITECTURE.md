@@ -30,3 +30,8 @@ The adapter uses READ COMMITTED and obtains the per-scope counter row before rea
 
 ## Deployment and compatibility
 The domain artifact is framework-neutral and may be composed into a standalone service, modular monolith or distributed system. Published Maven artifacts and versioned event schemas—not source-tree imports—form the cross-repository contract.
+
+
+## Optional Quarkus 4 runtime
+
+The `leaderboard-runtime-quarkus` module is an optional deployment composition, not a new domain boundary. It pins the Quarkus platform BOM and Maven plugin together at 4.0.2, requires Java 21, provides PostgreSQL datasource integration, runs the JDBC adapter's Flyway migrations at startup, and exposes database readiness through SmallRye Health. Only this runtime module imports Quarkus APIs. Domain, application ports and JDBC persistence remain framework-neutral and reusable by non-Quarkus hosts. Production datasource URL and credentials are environment-supplied; local development can use Quarkus Dev Services.
