@@ -46,3 +46,8 @@ mvn -B -ntp verify
 - [ ] M7 observability, retention and performance hardening
 
 This repository is the source of truth for Leaderboard. Numou Core is a consumer/shared-platform provider; this project must not depend on Core's private source tree. See AGENTS.md and docs/architecture/LEADERBOARD-ARCHITECTURE.md.
+
+
+## Runtime
+
+An optional Quarkus 4 service composition is available in `leaderboard-runtime-quarkus` (Quarkus 4.0.2, Java 21). It supplies PostgreSQL datasource integration, Flyway startup migrations and readiness health. The core domain, application and JDBC modules remain framework-neutral. See [runtime README](leaderboard-runtime-quarkus/README.md).
