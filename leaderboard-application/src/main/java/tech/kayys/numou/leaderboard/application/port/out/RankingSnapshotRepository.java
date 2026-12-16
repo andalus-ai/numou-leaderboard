@@ -19,4 +19,7 @@ public interface RankingSnapshotRepository {
 
     Optional<RankingSnapshot> findVersion(LeaderboardScope scope, LeaderboardId leaderboardId,
                                           long version);
+
+    /** Returns whether this persisted snapshot represents the current ledger revision. */
+    boolean isCurrent(LeaderboardScope scope, LeaderboardId leaderboardId, long version);
 }

@@ -44,14 +44,15 @@ public final class JdbcRankingSnapshotRepository implements RankingSnapshotRepos
             connection.setAutoCommit(false);
             try {
                 long version = allocateVersion(connection, scope, leaderboardId);
+                long sourceRevision = lockAndReadLedgerRevision(connection, scope, leaderboardId);
                 List<RankingEngine.Candidate> candidates = loadTotals(connection, scope, leaderboardId);
                 List<RankingEngine.RankedParticipant> ranked =
                         RankingEngine.rank(candidates, direction, tiePolicy);
                 Instant createdAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
                 insertSnapshot(connection, scope, leaderboardId, version,
-                        direction, tiePolicy, createdAt, ranked);
+                        direction, tiePolicy, createdAt, sourceRevision, ranked);
                 connection.commit();
-                return new RankingSnapshot(scope, leaderboardId, version,
+                return new RankingSnapshot(scope, leaderboardId, version, sourceRevision,
                         direction, tiePolicy, createdAt, ranked);
             } catch (RuntimeException | SQLException failure) {
                 rollback(connection, failure);
@@ -60,6 +61,32 @@ public final class JdbcRankingSnapshotRepository implements RankingSnapshotRepos
             }
         } catch (SQLException failure) {
             throw new ScoreLedgerPersistenceException("Unable to acquire ranking snapshot connection", failure);
+        }
+    }
+
+    private long lockAndReadLedgerRevision(Connection connection, LeaderboardScope scope,
+                                            LeaderboardId leaderboardId) throws SQLException {
+        String ensure = """
+                INSERT INTO leaderboard_score_ledger_revision (tenant_id, leaderboard_id, revision)
+                VALUES (?, ?, 0)
+                ON CONFLICT (tenant_id, leaderboard_id) DO NOTHING
+                """;
+        try (PreparedStatement statement = connection.prepareStatement(ensure)) {
+            statement.setString(1, scope.tenantId());
+            statement.setObject(2, leaderboardId.value());
+            statement.executeUpdate();
+        }
+        String lock = """
+                SELECT revision FROM leaderboard_score_ledger_revision
+                WHERE tenant_id = ? AND leaderboard_id = ? FOR UPDATE
+                """;
+        try (PreparedStatement statement = connection.prepareStatement(lock)) {
+            statement.setString(1, scope.tenantId());
+            statement.setObject(2, leaderboardId.value());
+            try (ResultSet rs = statement.executeQuery()) {
+                if (!rs.next()) throw new SQLException("ledger revision row disappeared while locking");
+                return rs.getLong(1);
+            }
         }
     }
 
@@ -110,22 +137,23 @@ public final class JdbcRankingSnapshotRepository implements RankingSnapshotRepos
     private void insertSnapshot(Connection connection, LeaderboardScope scope,
                                 LeaderboardId leaderboardId, long version,
                                 RankingDirection direction, TiePolicy tiePolicy,
-                                Instant createdAt,
+                                Instant createdAt, long sourceRevision,
                                 List<RankingEngine.RankedParticipant> ranked) throws SQLException {
         String header = """
                 INSERT INTO leaderboard_ranking_snapshot
-                    (tenant_id, leaderboard_id, snapshot_version, ranking_direction,
+                    (tenant_id, leaderboard_id, snapshot_version, source_revision, ranking_direction,
                      tie_policy, participant_count, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """;
         try (PreparedStatement statement = connection.prepareStatement(header)) {
             statement.setString(1, scope.tenantId());
             statement.setObject(2, leaderboardId.value());
             statement.setLong(3, version);
-            statement.setString(4, direction.name());
-            statement.setString(5, tiePolicy.name());
-            statement.setInt(6, ranked.size());
-            statement.setTimestamp(7, Timestamp.from(createdAt));
+            statement.setLong(4, sourceRevision);
+            statement.setString(5, direction.name());
+            statement.setString(6, tiePolicy.name());
+            statement.setInt(7, ranked.size());
+            statement.setTimestamp(8, Timestamp.from(createdAt));
             statement.executeUpdate();
         }
 
@@ -168,7 +196,7 @@ public final class JdbcRankingSnapshotRepository implements RankingSnapshotRepos
         Objects.requireNonNull(scope, "scope");
         Objects.requireNonNull(leaderboardId, "leaderboardId");
         String sql = """
-                SELECT snapshot_version, ranking_direction, tie_policy, created_at
+                SELECT snapshot_version, source_revision, ranking_direction, tie_policy, created_at
                 FROM leaderboard_ranking_snapshot
                 WHERE tenant_id = ? AND leaderboard_id = ?
                 """ + (requestedVersion == null
@@ -184,14 +212,40 @@ public final class JdbcRankingSnapshotRepository implements RankingSnapshotRepos
                 long version = rs.getLong("snapshot_version");
                 RankingDirection direction = RankingDirection.valueOf(rs.getString("ranking_direction"));
                 TiePolicy tiePolicy = TiePolicy.valueOf(rs.getString("tie_policy"));
+                long sourceRevision = rs.getLong("source_revision");
                 Instant createdAt = rs.getTimestamp("created_at").toInstant();
                 List<RankingEngine.RankedParticipant> participants =
                         loadSnapshotEntries(connection, scope, leaderboardId, version);
-                return Optional.of(new RankingSnapshot(scope, leaderboardId, version,
+                return Optional.of(new RankingSnapshot(scope, leaderboardId, version, sourceRevision,
                         direction, tiePolicy, createdAt, participants));
             }
         } catch (SQLException failure) {
             throw new ScoreLedgerPersistenceException("Unable to read ranking snapshot", failure);
+        }
+    }
+
+    @Override
+    public boolean isCurrent(LeaderboardScope scope, LeaderboardId leaderboardId, long version) {
+        Objects.requireNonNull(scope, "scope");
+        Objects.requireNonNull(leaderboardId, "leaderboardId");
+        if (version < 1) throw new IllegalArgumentException("version must be positive");
+        String sql = """
+                SELECT s.source_revision = COALESCE(r.revision, 0) AS current
+                FROM leaderboard_ranking_snapshot s
+                LEFT JOIN leaderboard_score_ledger_revision r
+                  ON r.tenant_id = s.tenant_id AND r.leaderboard_id = s.leaderboard_id
+                WHERE s.tenant_id = ? AND s.leaderboard_id = ? AND s.snapshot_version = ?
+                """;
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, scope.tenantId());
+            statement.setObject(2, leaderboardId.value());
+            statement.setLong(3, version);
+            try (ResultSet rs = statement.executeQuery()) {
+                return rs.next() && rs.getBoolean("current");
+            }
+        } catch (SQLException failure) {
+            throw new ScoreLedgerPersistenceException("Unable to determine ranking snapshot freshness", failure);
         }
     }
 

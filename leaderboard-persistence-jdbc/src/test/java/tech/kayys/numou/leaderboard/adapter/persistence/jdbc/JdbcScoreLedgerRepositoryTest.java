@@ -56,6 +56,7 @@ class JdbcScoreLedgerRepositoryTest {
         String v2 = migration("/db/migration/V2__leaderboard_score_outbox.sql");
         String v3 = migration("/db/migration/V3__leaderboard_ranking_snapshots.sql");
         String v4 = migration("/db/migration/V4__leaderboard_score_ledger_revision.sql");
+        String v5 = migration("/db/migration/V5__leaderboard_snapshot_source_revision.sql");
         try (Connection connection = source.getConnection(); Statement statement = connection.createStatement()) {
             statement.execute("DROP TABLE IF EXISTS leaderboard_ranking_snapshot_entry CASCADE");
             statement.execute("DROP TABLE IF EXISTS leaderboard_ranking_snapshot CASCADE");
@@ -69,6 +70,7 @@ class JdbcScoreLedgerRepositoryTest {
             statement.execute(v2);
             statement.execute(v3);
             statement.execute(v4);
+            statement.execute(v5);
         }
     }
 
@@ -247,14 +249,19 @@ class JdbcScoreLedgerRepositoryTest {
         JdbcRankingSnapshotRepository snapshots = new JdbcRankingSnapshotRepository(source);
         var first = snapshots.rebuild(tenant, board, RankingDirection.DESCENDING, TiePolicy.COMPETITION);
         assertThat(first.version()).isEqualTo(1);
+        assertThat(first.sourceRevision()).isEqualTo(2L);
+        assertThat(snapshots.isCurrent(tenant, board, first.version())).isTrue();
         assertThat(first.participants()).extracting(RankingEngine.RankedParticipant::rank)
                 .containsExactly(1L, 1L);
 
         repository.append(ScoreEntry.contribution(ScoreEntryId.newId(), board, tenant, alice,
                 ScoreValue.of("5"), new SourceReference("mobility.trip", "alice-2"),
                 new IdempotencyKey("snapshot-alice-2"), NOW, NOW));
+        assertThat(snapshots.isCurrent(tenant, board, first.version())).isFalse();
         var second = snapshots.rebuild(tenant, board, RankingDirection.DESCENDING, TiePolicy.DENSE);
         assertThat(second.version()).isEqualTo(2);
+        assertThat(second.sourceRevision()).isEqualTo(3L);
+        assertThat(snapshots.isCurrent(tenant, board, second.version())).isTrue();
         assertThat(second.participants()).extracting(RankingEngine.RankedParticipant::score)
                 .containsExactly(ScoreValue.of("15"), ScoreValue.of("10"));
 
@@ -280,6 +287,8 @@ class JdbcScoreLedgerRepositoryTest {
         JdbcRankingSnapshotRepository snapshots = new JdbcRankingSnapshotRepository(source);
         var snapshot = snapshots.rebuild(tenant, board, RankingDirection.ASCENDING, TiePolicy.ORDINAL);
         assertThat(snapshot.participants()).isEmpty();
+        assertThat(snapshot.sourceRevision()).isZero();
+        assertThat(snapshots.isCurrent(tenant, board, snapshot.version())).isTrue();
         assertThat(snapshots.findLatest(tenant, board)).contains(snapshot);
     }
 
