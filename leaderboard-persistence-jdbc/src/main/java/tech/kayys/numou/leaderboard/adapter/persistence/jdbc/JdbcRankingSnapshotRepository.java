@@ -16,8 +16,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * PostgreSQL snapshot adapter. Version allocation is serialized by a counter-row
- * update; the subsequent aggregate query is one READ COMMITTED statement snapshot.
+ * PostgreSQL snapshot adapter. Rebuild locks the tenant-scoped ledger revision row
+ * before aggregating, so the persisted source revision and totals describe one state.
  */
 public final class JdbcRankingSnapshotRepository implements RankingSnapshotRepository {
     private final DataSource dataSource;
@@ -230,7 +230,7 @@ public final class JdbcRankingSnapshotRepository implements RankingSnapshotRepos
         Objects.requireNonNull(leaderboardId, "leaderboardId");
         if (version < 1) throw new IllegalArgumentException("version must be positive");
         String sql = """
-                SELECT s.source_revision = COALESCE(r.revision, 0) AS current
+                SELECT s.source_revision = COALESCE(r.revision, 0) AS is_current
                 FROM leaderboard_ranking_snapshot s
                 LEFT JOIN leaderboard_score_ledger_revision r
                   ON r.tenant_id = s.tenant_id AND r.leaderboard_id = s.leaderboard_id
@@ -242,7 +242,7 @@ public final class JdbcRankingSnapshotRepository implements RankingSnapshotRepos
             statement.setObject(2, leaderboardId.value());
             statement.setLong(3, version);
             try (ResultSet rs = statement.executeQuery()) {
-                return rs.next() && rs.getBoolean("current");
+                return rs.next() && rs.getBoolean("is_current");
             }
         } catch (SQLException failure) {
             throw new ScoreLedgerPersistenceException("Unable to determine ranking snapshot freshness", failure);

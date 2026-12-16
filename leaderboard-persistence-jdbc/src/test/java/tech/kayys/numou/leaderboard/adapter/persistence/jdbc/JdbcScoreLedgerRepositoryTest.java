@@ -294,6 +294,76 @@ class JdbcScoreLedgerRepositoryTest {
 
 
     @Test
+    void concurrentAppendAndRebuildNeverPublishMismatchedSourceRevision() throws Exception {
+        JdbcRankingSnapshotRepository snapshots = new JdbcRankingSnapshotRepository(source);
+        ScoreEntry entry = contribution("append-during-snapshot", "6", NOW);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            Future<?> append = executor.submit(() -> {
+                ready.countDown();
+                start.await();
+                repository.append(entry);
+                return null;
+            });
+            Future<RankingSnapshot> rebuild = executor.submit(() -> {
+                ready.countDown();
+                start.await();
+                return snapshots.rebuild(tenant, board, RankingDirection.DESCENDING, TiePolicy.DENSE);
+            });
+            ready.await();
+            start.countDown();
+            append.get();
+            RankingSnapshot snapshot = rebuild.get();
+            assertThat(snapshot.sourceRevision()).isBetween(0L, 1L);
+            if (snapshot.sourceRevision() == 0L) {
+                assertThat(snapshot.participants()).isEmpty();
+                assertThat(snapshots.isCurrent(tenant, board, snapshot.version())).isFalse();
+            } else {
+                assertThat(snapshot.participants()).hasSize(1);
+                assertThat(snapshot.participants().getFirst().score()).isEqualTo(ScoreValue.of("6"));
+                assertThat(snapshots.isCurrent(tenant, board, snapshot.version())).isTrue();
+            }
+            assertThat(repository.currentRevision(tenant, board)).isEqualTo(1L);
+            var reconciled = snapshots.rebuild(tenant, board, RankingDirection.DESCENDING, TiePolicy.DENSE);
+            assertThat(reconciled.sourceRevision()).isEqualTo(1L);
+            assertThat(reconciled.participants()).hasSize(1);
+            assertThat(snapshots.isCurrent(tenant, board, reconciled.version())).isTrue();
+        }
+    }
+
+    @Test
+    void failedSnapshotWriteRollsBackVersionHeaderAndRevisionLockRow() throws Exception {
+        repository.append(contribution("snapshot-rollback", "8", NOW));
+        try (Connection connection = source.getConnection(); Statement statement = connection.createStatement()) {
+            statement.execute("""
+                    CREATE OR REPLACE FUNCTION reject_snapshot_entry_insert() RETURNS trigger AS $
+                    BEGIN RAISE EXCEPTION 'forced snapshot row failure'; END;
+                    $ LANGUAGE plpgsql
+                    """);
+            statement.execute("""
+                    CREATE TRIGGER trg_test_reject_snapshot_entry BEFORE INSERT ON leaderboard_ranking_snapshot_entry
+                    FOR EACH ROW EXECUTE FUNCTION reject_snapshot_entry_insert()
+                    """);
+        }
+        JdbcRankingSnapshotRepository snapshots = new JdbcRankingSnapshotRepository(source);
+        assertThatThrownBy(() -> snapshots.rebuild(
+                tenant, board, RankingDirection.DESCENDING, TiePolicy.DENSE))
+                .isInstanceOf(ScoreLedgerPersistenceException.class);
+        assertThat(count("leaderboard_ranking_snapshot")).isZero();
+        assertThat(count("leaderboard_ranking_snapshot_counter")).isZero();
+
+        try (Connection connection = source.getConnection(); Statement statement = connection.createStatement()) {
+            statement.execute("DROP TRIGGER trg_test_reject_snapshot_entry ON leaderboard_ranking_snapshot_entry");
+            statement.execute("DROP FUNCTION reject_snapshot_entry_insert()");
+        }
+        var successful = snapshots.rebuild(tenant, board, RankingDirection.DESCENDING, TiePolicy.DENSE);
+        assertThat(successful.version()).isEqualTo(1L);
+        assertThat(successful.sourceRevision()).isEqualTo(1L);
+        assertThat(snapshots.isCurrent(tenant, board, successful.version())).isTrue();
+    }
+
+    @Test
     void concurrentRebuildsAllocateDistinctMonotonicVersions() throws Exception {
         JdbcRankingSnapshotRepository snapshots = new JdbcRankingSnapshotRepository(source);
         try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
