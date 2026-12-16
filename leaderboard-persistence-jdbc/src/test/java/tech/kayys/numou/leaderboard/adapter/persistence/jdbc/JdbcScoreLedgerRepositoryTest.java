@@ -337,7 +337,7 @@ class JdbcScoreLedgerRepositoryTest {
         repository.append(contribution("snapshot-rollback", "8", NOW));
         try (Connection connection = source.getConnection(); Statement statement = connection.createStatement()) {
             statement.execute("""
-                    CREATE OR REPLACE FUNCTION reject_snapshot_entry_insert() RETURNS trigger AS $
+                    CREATE OR REPLACE FUNCTION reject_snapshot_entry_insert() RETURNS trigger AS $$
                     BEGIN RAISE EXCEPTION 'forced snapshot row failure'; END;
                     $ LANGUAGE plpgsql
                     """);
