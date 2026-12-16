@@ -47,6 +47,7 @@ public final class JdbcScoreLedgerRepository implements ScoreLedgerRepository {
                     inserted = statement.executeUpdate();
                 }
                 if (inserted == 1) {
+                    advanceRevision(connection, entry.scope(), entry.leaderboardId());
                     insertOutboxEvent(connection, entry);
                     connection.commit();
                     return new ScoreLedger.AppendResult(ScoreLedger.AppendStatus.APPENDED, entry);
@@ -66,6 +67,42 @@ public final class JdbcScoreLedgerRepository implements ScoreLedgerRepository {
             }
         } catch (SQLException failure) {
             throw new ScoreLedgerPersistenceException("Unable to acquire score-ledger connection", failure);
+        }
+    }
+
+    private void advanceRevision(Connection connection, LeaderboardScope scope,
+                                 LeaderboardId leaderboardId) throws SQLException {
+        String sql = """
+                INSERT INTO leaderboard_score_ledger_revision
+                    (tenant_id, leaderboard_id, revision)
+                VALUES (?, ?, 1)
+                ON CONFLICT (tenant_id, leaderboard_id)
+                DO UPDATE SET revision = leaderboard_score_ledger_revision.revision + 1
+                """;
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, scope.tenantId());
+            statement.setObject(2, leaderboardId.value());
+            statement.executeUpdate();
+        }
+    }
+
+    @Override
+    public long currentRevision(LeaderboardScope scope, LeaderboardId leaderboardId) {
+        Objects.requireNonNull(scope, "scope");
+        Objects.requireNonNull(leaderboardId, "leaderboardId");
+        String sql = """
+                SELECT revision FROM leaderboard_score_ledger_revision
+                WHERE tenant_id = ? AND leaderboard_id = ?
+                """;
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, scope.tenantId());
+            statement.setObject(2, leaderboardId.value());
+            try (ResultSet rs = statement.executeQuery()) {
+                return rs.next() ? rs.getLong("revision") : 0L;
+            }
+        } catch (SQLException failure) {
+            throw new ScoreLedgerPersistenceException("Unable to read score-ledger revision", failure);
         }
     }
 

@@ -21,4 +21,11 @@ public interface ScoreLedgerRepository {
             LeaderboardScope scope, LeaderboardId leaderboardId, IdempotencyKey key);
 
     ScoreValue totalFor(LeaderboardScope scope, LeaderboardId leaderboardId, ParticipantRef participant);
+
+    /**
+     * Returns the monotonically increasing revision of accepted ledger appends
+     * for one tenant + leaderboard. A semantic idempotent retry does not advance it.
+     * The initial revision for an empty scope is zero.
+     */
+    long currentRevision(LeaderboardScope scope, LeaderboardId leaderboardId);
 }
