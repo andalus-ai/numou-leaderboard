@@ -15,6 +15,7 @@ public record RankingSnapshot(
         LeaderboardScope scope,
         LeaderboardId leaderboardId,
         long version,
+        long sourceRevision,
         RankingDirection direction,
         TiePolicy tiePolicy,
         Instant createdAt,
@@ -23,6 +24,7 @@ public record RankingSnapshot(
         Objects.requireNonNull(scope, "scope");
         Objects.requireNonNull(leaderboardId, "leaderboardId");
         if (version < 1) throw new IllegalArgumentException("version must be positive");
+        if (sourceRevision < 0) throw new IllegalArgumentException("sourceRevision must be nonnegative");
         Objects.requireNonNull(direction, "direction");
         Objects.requireNonNull(tiePolicy, "tiePolicy");
         Objects.requireNonNull(createdAt, "createdAt");

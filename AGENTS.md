@@ -12,5 +12,7 @@
 10. Reversals must target an existing non-reversal entry in the same tenant/board/participant scope, negate it exactly, and occur at most once.
 11. Durable writes and outbox records must commit atomically. In-memory deduplication is not concurrency control.
 12. Add domain and architecture tests. Persistence tests must verify real PostgreSQL precision, uniqueness, rollback and isolation.
-13. Report tests/CI accurately; never claim an unrun build passed.
-14. Do not merge PRs or make destructive repository changes without explicit user authorization. Prefer milestone PRs over many tiny PRs.
+13. Snapshot rebuilds must lock the tenant + leaderboard ledger revision row before reading totals; persist that source revision and expose freshness by comparing it with the current revision.
+14. Never infer ledger order from timestamps or UUIDs. Snapshot freshness uses only the durable ledger revision.
+15. Report tests/CI accurately; never claim an unrun build passed.
+16. Do not merge PRs or make destructive repository changes without explicit user authorization. Prefer milestone PRs over many tiny PRs.
