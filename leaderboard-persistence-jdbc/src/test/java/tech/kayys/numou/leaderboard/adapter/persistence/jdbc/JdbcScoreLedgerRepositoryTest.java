@@ -55,10 +55,12 @@ class JdbcScoreLedgerRepositoryTest {
         String v1 = migration("/db/migration/V1__leaderboard_score_ledger.sql");
         String v2 = migration("/db/migration/V2__leaderboard_score_outbox.sql");
         String v3 = migration("/db/migration/V3__leaderboard_ranking_snapshots.sql");
+        String v4 = migration("/db/migration/V4__leaderboard_score_ledger_revision.sql");
         try (Connection connection = source.getConnection(); Statement statement = connection.createStatement()) {
             statement.execute("DROP TABLE IF EXISTS leaderboard_ranking_snapshot_entry CASCADE");
             statement.execute("DROP TABLE IF EXISTS leaderboard_ranking_snapshot CASCADE");
             statement.execute("DROP TABLE IF EXISTS leaderboard_ranking_snapshot_counter CASCADE");
+            statement.execute("DROP TABLE IF EXISTS leaderboard_score_ledger_revision CASCADE");
             statement.execute("DROP TABLE IF EXISTS leaderboard_score_outbox CASCADE");
             statement.execute("DROP TABLE IF EXISTS leaderboard_score_entry CASCADE");
             statement.execute("DROP FUNCTION IF EXISTS leaderboard_score_validate_reversal() CASCADE");
@@ -66,6 +68,7 @@ class JdbcScoreLedgerRepositoryTest {
             statement.execute(v1);
             statement.execute(v2);
             statement.execute(v3);
+            statement.execute(v4);
         }
     }
 
@@ -89,6 +92,7 @@ class JdbcScoreLedgerRepositoryTest {
         assertThat(repository.append(first).status()).isEqualTo(ScoreLedger.AppendStatus.APPENDED);
         assertThat(repository.append(second).status()).isEqualTo(ScoreLedger.AppendStatus.APPENDED);
         assertThat(repository.totalFor(tenant, board, participant)).isEqualTo(ScoreValue.of("13"));
+        assertThat(repository.currentRevision(tenant, board)).isEqualTo(2L);
         assertThat(repository.findByIdempotencyKey(tenant, board, new IdempotencyKey("trip-99")))
                 .contains(first);
     }
@@ -100,6 +104,7 @@ class JdbcScoreLedgerRepositoryTest {
         assertThat(repository.append(first).status()).isEqualTo(ScoreLedger.AppendStatus.APPENDED);
         assertThat(repository.append(retry).status()).isEqualTo(ScoreLedger.AppendStatus.DUPLICATE);
         assertThat(repository.totalFor(tenant, board, participant)).isEqualTo(ScoreValue.of("10"));
+        assertThat(repository.currentRevision(tenant, board)).isEqualTo(1L);
         assertThat(count("leaderboard_score_outbox")).isEqualTo(1);
     }
 
@@ -121,6 +126,7 @@ class JdbcScoreLedgerRepositoryTest {
                 .isInstanceOf(ScoreLedgerPersistenceException.class);
         assertThat(count("leaderboard_score_entry")).isZero();
         assertThat(count("leaderboard_score_outbox")).isZero();
+        assertThat(repository.currentRevision(tenant, board)).isZero();
     }
 
     @Test
@@ -178,6 +184,7 @@ class JdbcScoreLedgerRepositoryTest {
         }
         assertThat(repository.totalFor(tenant, board, participant)).isEqualTo(ScoreValue.of(0));
         assertThat(countReversals()).isEqualTo(1);
+        assertThat(repository.currentRevision(tenant, board)).isEqualTo(2L);
     }
 
     private boolean appendAfterBarrier(ScoreEntry entry, CountDownLatch ready, CountDownLatch start) throws Exception {
@@ -218,6 +225,9 @@ class JdbcScoreLedgerRepositoryTest {
         repository.append(contribution("tenant-key", "7", NOW));
         assertThat(repository.totalFor(new LeaderboardScope("tenant-b"), board, participant))
                 .isEqualTo(ScoreValue.of(0));
+        assertThat(repository.currentRevision(tenant, board)).isEqualTo(1L);
+        assertThat(repository.currentRevision(new LeaderboardScope("tenant-b"), board)).isZero();
+        assertThat(repository.currentRevision(tenant, LeaderboardId.newId())).isZero();
         assertThat(repository.findByIdempotencyKey(new LeaderboardScope("tenant-b"), board,
                 new IdempotencyKey("tenant-key"))).isEmpty();
     }
